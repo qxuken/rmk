@@ -586,14 +586,16 @@ const fn fnv_hash(mut hash: u32, bytes: &[u8]) -> u32 {
 const STORAGE_SCHEMA_VERSION: u32 = 1;
 
 /// FNV-1a over everything that frames stored bytes: rmk version, schema version and features.
-/// A mismatch could decode an item as the wrong variant, so the storage is erased.
+/// An incompatible schema could decode an item as the wrong variant, so the storage is erased.
 /// The commit is left out on purpose: a firmware update that keeps the framing must keep
 /// the layout the user configured over the host protocol.
-pub(crate) const SCHEMA_HASH: u32 = {
+pub(crate) const SCHEMA_HASH: u32 = schema_hash(env!("RMK_FEATURES"));
+
+const fn schema_hash(features: &str) -> u32 {
     let mut hash = fnv_hash(FNV_OFFSET, env!("CARGO_PKG_VERSION").as_bytes());
     hash = fnv_hash(hash, &STORAGE_SCHEMA_VERSION.to_le_bytes());
     // Features gate variants of the two enums, shifting their postcard tags.
-    hash = fnv_hash(hash, env!("RMK_FEATURES").as_bytes());
+    hash = fnv_hash(hash, features.as_bytes());
     hash = fnv_hash(hash, &(USER_DATA_MAX_SIZE as u32).to_le_bytes());
     // `keyboard.toml` sizes decide how a stored value is framed.
     #[cfg(feature = "host")]
@@ -610,7 +612,18 @@ pub(crate) const SCHEMA_HASH: u32 = {
         );
     }
     hash
-};
+}
+
+fn compatible_schema(stored: u32) -> bool {
+    #[cfg(feature = "_ble")]
+    {
+        const OLD_EXT_ADV_HASH: u32 = schema_hash(env!("RMK_FEATURES_WITH_EXT_ADV"));
+        if stored == OLD_EXT_ADV_HASH {
+            return true;
+        }
+    }
+    stored == SCHEMA_HASH
+}
 
 type StorageCache = Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>;
 
@@ -730,7 +743,7 @@ impl<F: AsyncNorFlash> Storage<F> {
 
         let stored = storage.fetch(StorageKey::StorageConfig).await;
         if storage_config.clear_storage
-            || !matches!(stored, Ok(Some(StorageValue::StorageConfig(schema_hash))) if schema_hash == SCHEMA_HASH)
+            || !matches!(stored, Ok(Some(StorageValue::StorageConfig(schema_hash))) if compatible_schema(schema_hash))
         {
             debug!("Clearing storage!");
             // An erase never invalidates the cache the probing `fetch` filled, so rebuild the map
@@ -1395,6 +1408,45 @@ mod tests {
                     .await,
                 Ok(Some(StorageValue::ConnectionType(ConnectionType::Ble)))
             ));
+        });
+    }
+
+    #[cfg(all(feature = "_ble", feature = "host"))]
+    #[test]
+    fn changing_only_extended_advertising_preserves_the_keymap_and_bond() {
+        // Older builds included ext_adv in the sorted feature list. Both variants
+        // stored identical keyboard data, including the original profile zero bond.
+        let mut features: std::vec::Vec<_> = env!("RMK_FEATURES").split(',').filter(|&f| f != "ext_adv").collect();
+        let legacy = schema_hash(&features.join(","));
+        features.push("ext_adv");
+        features.sort_unstable();
+        let extended = schema_hash(&features.join(","));
+        assert_ne!(legacy, extended);
+
+        block_on(async {
+            let key = StorageKey::Keymap {
+                layer: 0,
+                row: 0,
+                col: 0,
+            };
+            let mut bond = ProfileInfo::default();
+            bond.info.identity.addr = trouble_host::prelude::Address::random([1, 2, 3, 4, 5, 0xC6]);
+            for previous in [legacy, extended] {
+                let flash = seeded(&[
+                    (StorageKey::StorageConfig, StorageValue::StorageConfig(previous)),
+                    (key, StorageValue::KeyAction(KeyAction::Transparent)),
+                    (StorageKey::BondInfo(0), StorageValue::BondInfo(bond.clone())),
+                ])
+                .await;
+                let mut storage = new_storage(flash).await;
+                assert!(matches!(
+                    storage.fetch(key).await,
+                    Ok(Some(StorageValue::KeyAction(KeyAction::Transparent)))
+                ));
+                assert!(
+                    matches!(storage.fetch(StorageKey::BondInfo(0)).await, Ok(Some(StorageValue::BondInfo(saved))) if saved == bond)
+                );
+            }
         });
     }
 

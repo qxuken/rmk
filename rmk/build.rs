@@ -13,6 +13,8 @@ fn main() {
         .filter(|feature| feature != "ergohaven_layer_cycling")
         // Delaying a report does not change the stored keymap format.
         .filter(|feature| feature != "ergohaven_delayed_english")
+        // Extended advertising changes radio behavior without changing stored data.
+        .filter(|feature| feature != "ext_adv")
         // Geometry and timed window switching change reports, not stored framing.
         // Keep existing Rynk layouts; Vial retains its established feature hash.
         .filter(|feature| {
@@ -28,4 +30,12 @@ fn main() {
         .collect();
     features.sort();
     println!("cargo:rustc-env=RMK_FEATURES={}", features.join(","));
+
+    // Older BLE builds included ext_adv in the signature. Preserve that exact
+    // alternative while keeping all other feature and layout checks intact.
+    if std::env::var_os("CARGO_FEATURE__BLE").is_some() {
+        features.push("ext_adv".into());
+        features.sort();
+        println!("cargo:rustc-env=RMK_FEATURES_WITH_EXT_ADV={}", features.join(","));
+    }
 }
