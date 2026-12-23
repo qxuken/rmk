@@ -16,6 +16,8 @@ mod simulator;
 
 #[cfg(feature = "_ble")]
 mod ble_profile;
+#[cfg(all(feature = "_ble", feature = "ergohaven_rynk"))]
+mod k03_ble_profile;
 #[cfg(feature = "rynk")]
 mod rynk;
 #[cfg(feature = "universal_symbols")]

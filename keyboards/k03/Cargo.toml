@@ -16,6 +16,7 @@ protocol_rynk = ["rmk/ergohaven_rynk"]
 protocol_vial = ["rmk/vial", "rmk/host_lock"]
 vial_standalone = ["protocol_vial"]
 universal_mac_iso = ["rmk/universal_symbols_iso_bit0"]
+profile_layers = ["protocol_rynk"]
 
 [dependencies]
 embedded-storage = "0.3"

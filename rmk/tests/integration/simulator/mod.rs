@@ -199,7 +199,7 @@ enum SimStep {
 pub struct SimKeyboard {
     keyboard: Keyboard<'static>,
     #[cfg(feature = "host")]
-    keymap: &'static KeyMap<'static>,
+    pub(crate) keymap: &'static KeyMap<'static>,
     #[cfg(feature = "host")]
     rmk_config: RmkConfig<'static>,
     steps: Vec<SimStep>,
