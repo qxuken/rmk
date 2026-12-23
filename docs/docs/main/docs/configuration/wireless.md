@@ -10,6 +10,8 @@ To enable BLE, add `enabled = true` under the `[ble]` section.
 [ble]
 # Whether to enable BLE feature
 enabled = true
+# Optional layer for each Bluetooth profile, starting at profile 0.
+# profile_layers = [1, 0, 0]
 # Set the BLE tx power; higher means better signal but more power consumption. For nRF52840 the maximum tx power is 8.
 # nRF52 only, ignored on other chips
 default_tx_power = 0
@@ -29,32 +31,40 @@ host_advertising = true
 
 ### Layers by Bluetooth profile
 
-Set `profile_layers` in `keyboard.toml` to select an overlay when a Bluetooth profile
-becomes the active output. Omit the setting to leave layer selection entirely manual.
-This setting takes effect when you rebuild the firmware.
+Use `profile_layers` under `[ble]` in `keyboard.toml` to switch layers automatically
+when you switch Bluetooth profiles. The first entry controls profile 0, the second
+controls profile 1, and so on. A value of `0` means no extra layer.
+
+For example, suppose you use a Mac on profile 0 and a Windows PC on profile 1.
+You want the same thumb key to send Command on the Mac and Ctrl everywhere else.
+With RMK's default three profiles, add one line to your existing `[ble]` section.
 
 ```toml
 [ble]
 enabled = true
-profile_layers = [3, 0, 2]
-
-[rmk]
-ble_profiles_num = 3
+profile_layers = [1, 0, 0]
 ```
 
-In this example, profile 0 activates layer 3, profile 1 uses the base layout, and
-profile 2 activates layer 2. Use one entry per profile, starting at profile 0.
-Each entry must be less than the number of keymap layers. Use `0` for no overlay.
-Multiple profiles can share a layer.
+Assign `LCtrl` to the thumb key on layer 0 and `LGui` (Command on macOS) to the
+same key on layer 1. Leave the other keys on layer 1 transparent so they use
+layer 0. Rebuild and flash the firmware after changing `keyboard.toml`.
 
-Only the listed nonzero layers are managed. Switching to USB clears them. Switching
-to another Bluetooth profile applies its mapping. Sleep and reconnecting to the same
-profile preserve manual layer changes. The keyboard follows the active profile
-without detecting the host operating system.
+| Active output | Layers in this example | Thumb key |
+| --- | --- | --- |
+| Bluetooth profile 0 (Mac) | Layer 1 over layer 0 | Command |
+| Bluetooth profile 1 (Windows) | Layer 0 | Ctrl |
+| Bluetooth profile 2 | Layer 0 | Ctrl |
+| USB | Layer 0 | Ctrl |
 
-Reserve these overlay layers in your keymap. Leave shared keys transparent and keep
-momentary function layers separate. For example, a five-profile keyboard can use
-`profile_layers = [1, 2, 3, 4, 5]` with function layers 6 and 7.
+RMK follows the profile number without detecting the host operating system.
+The list length must match `ble_profiles_num` under `[rmk]`. Each layer number must be less than
+the number of keymap layers. Profiles can share a layer. For five profiles with
+independent layers, use `profile_layers = [1, 2, 3, 4, 5]`.
+
+Reserve the listed nonzero layers for profile switching. Switching to USB clears
+those layers and leaves unrelated layers, such as Fn, alone. Sleep and reconnecting
+to the same profile preserve manual layer changes. Omit `profile_layers` to disable
+automatic switching.
 
 ### Host advertising
 
