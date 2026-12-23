@@ -173,6 +173,32 @@ fn restored_windows_slot_and_all_profile_keys_use_their_own_overlay() {
 }
 
 #[test]
+fn holding_fn_w_clears_only_profile_one_with_usb_attached() {
+    test_block_on(async {
+        let mut keyboard = SimKeyboard::builder(layout()).build().await;
+        keyboard.with_ergohaven_user_keys();
+        let mut status = connected(1);
+        status.ble.bonded = true;
+        status.usb = UsbState::Configured;
+        status.preferred = ConnectionType::Ble;
+
+        route(&mut keyboard, status)
+            .press(4, 4) // Left Fn
+            .delay(50)
+            .press(1, 3) // W on the profile layer
+            .delay(5100)
+            .release(1, 3)
+            .release(4, 4);
+        run(&mut keyboard).await;
+
+        assert_eq!(
+            keyboard.ble_profile_actions(),
+            ["ClearSlot(1)", "Switch(1)", "Switch(1)"]
+        );
+    });
+}
+
+#[test]
 fn thumb_override_survives_sleep_and_reselect_until_a_different_profile_connects() {
     test_block_on(async {
         let mut keyboard = SimKeyboard::builder(layout()).build().await;

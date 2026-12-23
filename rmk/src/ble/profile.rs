@@ -486,6 +486,63 @@ mod tests {
         });
     }
 
+    #[test]
+    fn clearing_the_active_slot_allows_the_same_peer_to_pair_again_without_losing_other_bonds() {
+        use super::BleProfileAction::{ClearSlot, Switch};
+        use crate::channel::BLE_PROFILE_CHANNEL;
+        use crate::state::{current_ble_status, current_profile};
+
+        crate::test_support::reset_connection_status();
+        with_manager::<2>(|manager| {
+            let mut first = ProfileInfo::default();
+            first.info.identity.addr = super::Address::random([1, 2, 3, 4, 5, 0xC6]);
+            let mut second = ProfileInfo {
+                slot_num: 1,
+                ..Default::default()
+            };
+            second.info.identity.addr = super::Address::random([9, 8, 7, 6, 5, 0xC6]);
+            second.info.ltk = LongTermKey(41);
+            manager.set_bond(first.clone());
+            manager.set_bond(second.clone());
+
+            test_block_on(async {
+                BLE_PROFILE_CHANNEL.send(Switch(1)).await;
+                manager.update_profile().await;
+                assert!(current_ble_status().bonded);
+
+                BLE_PROFILE_CHANNEL.send(ClearSlot(1)).await;
+                manager.update_profile().await;
+                assert_eq!(current_profile(), 1);
+                assert!(!current_ble_status().bonded);
+                assert!(manager.bond_info(1).is_none());
+                assert!(manager.accepts_peer(1, &second.info.identity));
+                assert!(!manager.accepts_peer(1, &first.info.identity));
+                manager.stack.with_bond_information(|bonds| {
+                    assert_eq!(bonds, core::slice::from_ref(&first.info));
+                });
+
+                // Simulate a fresh bond from the same host, then switch away and back.
+                second.info.ltk = LongTermKey(42);
+                manager.set_bond(second.clone());
+                assert!(current_ble_status().bonded);
+                for slot in [0, 1] {
+                    BLE_PROFILE_CHANNEL.send(Switch(slot)).await;
+                    manager.update_profile().await;
+                    manager.update_stack_bonds();
+                    assert_eq!(current_profile(), slot);
+                    assert!(current_ble_status().bonded);
+                }
+            });
+            manager.stack.with_bond_information(|bonds| {
+                assert_eq!(bonds.len(), 2);
+                assert!(bonds.contains(&first.info));
+                assert!(bonds.contains(&second.info));
+            });
+            assert_eq!(manager.bond_info(0), Some(first));
+            assert_eq!(manager.bond_info(1), Some(second));
+        });
+    }
+
     struct TestTransport;
 
     impl embedded_io_async::ErrorType for TestTransport {
