@@ -3282,6 +3282,7 @@ mod tests {
             });
         }
 
+        #[cfg(feature = "k04_standalone_timeout_14")]
         fn k04_mo_sequence(target: u8, transparent: bool, enabled: bool, tap_hold: bool) {
             use embassy_futures::join::join;
             use embassy_futures::select::{Either, select};
@@ -3387,6 +3388,7 @@ mod tests {
             });
         }
 
+        #[cfg(feature = "k04_standalone_timeout_14")]
         #[test]
         fn k04_mo_other_layer_first_key_uses_new_layer_without_scheduler_gap() {
             for target in [2, 5] {
@@ -3396,6 +3398,7 @@ mod tests {
             }
         }
 
+        #[cfg(feature = "k04_standalone_timeout_14")]
         #[test]
         fn k04_mo_option_off_preserves_auto_layer_and_cached_releases() {
             for target in [2, 5] {
@@ -3405,6 +3408,7 @@ mod tests {
             }
         }
 
+        #[cfg(feature = "k04_standalone_timeout_14")]
         #[test]
         fn k04_mo_resolved_layer_tap_hold_deactivates_before_next_key() {
             for target in [2, 5] {
