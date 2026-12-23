@@ -13,13 +13,14 @@ fn main() {
         .filter(|feature| feature != "ergohaven_layer_cycling")
         // Delaying a report does not change the stored keymap format.
         .filter(|feature| feature != "ergohaven_delayed_english")
-        // Geometry and timed window switching change reports, not stored framing.
+        // Geometry, timed window switching and advertising leave the stored framing unchanged.
         // Keep existing Rynk layouts; Vial retains its established feature hash.
         .filter(|feature| {
             std::env::var_os("CARGO_FEATURE_ERGOHAVEN_RYNK").is_none()
                 || !matches!(
                     feature.as_str(),
-                    "universal_symbols_iso"
+                    "ext_adv"
+                        | "universal_symbols_iso"
                         | "universal_symbols_iso_bit0"
                         | "universal_symbols_iso_bit1"
                         | "ergohaven_window_switching"

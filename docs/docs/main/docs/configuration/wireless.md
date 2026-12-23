@@ -12,6 +12,8 @@ To enable BLE, add `enabled = true` under the `[ble]` section.
 enabled = true
 # Optional layer for each Bluetooth profile, starting at profile 0.
 # profile_layers = [1, 0, 0]
+# Include the active profile number in the Bluetooth name.
+profile_names = false
 # Set the BLE tx power; higher means better signal but more power consumption. For nRF52840 the maximum tx power is 8.
 # nRF52 only, ignored on other chips
 default_tx_power = 0
@@ -65,6 +67,41 @@ Reserve the listed nonzero layers for profile switching. Switching to USB clears
 those layers and leaves unrelated layers, such as Fn, alone. Sleep and reconnecting
 to the same profile preserve manual layer changes. Omit `profile_layers` to disable
 automatic switching.
+
+### Bluetooth profile names
+
+Set `profile_names = true` under `[ble]` in `keyboard.toml` to show the active
+slot when pairing. For example, a keyboard named `K:03` appears as `K:03 BT0`
+on profile 0 and `K:03 BT2` on profile 2. The numbers match the profile keys.
+
+This setting updates the discovery name and the Bluetooth Device Name
+characteristic. It works independently of `profile_layers` and leaves the USB
+name unchanged. A paired computer may still display a cached name.
+
+The setting defaults to `false`. Boards built with the `ble_profile_names`
+Cargo feature always include the slot. For existing keyboards, use the TOML
+setting and keep the Cargo features unchanged to preserve storage compatibility.
+
+### Separate Bluetooth addresses
+
+On supported controllers, enable the RMK Cargo feature `ext_adv` to give each
+host profile a stable Bluetooth address. Profile 0 keeps the keyboard's original
+address. Other profiles use their own addresses for pairing and reconnection.
+The split link and USB keep their original identities.
+
+This works independently of `profile_names`. With both options enabled, a PC
+paired to `K:03 BT0` can distinguish it from `K:03 BT1` during discovery.
+Without `ext_adv`, all slots share an address even if their names differ.
+
+Before changing firmware features, back up the layout, verify storage
+compatibility for the board and retain a rollback image.
+
+When migrating from a shared address, leave profile 0 paired. If a computer
+on another profile can type only until you switch away, forget the old keyboard
+on that computer and clear just that profile on the keyboard. An occupied
+profile accepts reconnects but won't save a replacement pairing. Pair again
+while the profile is empty, then switch away and back to check that the
+computer reconnects automatically.
 
 ### Host advertising
 
