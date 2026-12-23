@@ -19,7 +19,10 @@ pub(crate) fn expand_flash_init(hardware: &Hardware, dfu: Option<&DfuConfig>) ->
 
     // `[chip.rp2040] flash_size` sizes the internal QSPI flash; refuse it on other series.
     if hardware.chip_config.flash_size.is_some() && hardware.chip.series != ChipSeries::Rp2040 {
-        panic!("[chip.{}] flash_size is only supported on rp2040", hardware.chip.chip);
+        panic!(
+            "[chip.{}] flash_size is only supported on rp2040",
+            hardware.chip.chip
+        );
     }
 
     let storage_config = hardware.storage.as_ref().map(|storage| {

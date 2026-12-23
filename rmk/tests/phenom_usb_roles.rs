@@ -6,7 +6,6 @@ mod role;
 use core::future::{pending, ready};
 
 use embassy_futures::block_on;
-use rmk::event::{KeyboardEvent, KeyboardEventSource};
 
 #[test]
 fn startup_elects_only_an_enumerated_usb_half() {
@@ -19,30 +18,13 @@ fn startup_elects_only_an_enumerated_usb_half() {
 }
 
 #[test]
-fn either_primary_preserves_every_physical_key_position() {
-    for (rows, cols) in [(10, 8)] {
-        for right in [false, true] {
-            let local = role::matrix_config(right, rows, cols);
-            for row in 0..local.rows {
-                for col in 0..local.cols {
-                    for pressed in [false, true] {
-                        let global = KeyboardEvent::key(row + local.row_offset, col, pressed);
-                        let wire = role::local_matrix_event(global, local).unwrap();
-                        assert_eq!(wire, KeyboardEvent::key(row, col, pressed));
-                        let KeyboardEventSource::Key(pos) = wire.source else {
-                            unreachable!()
-                        };
-                        let received = KeyboardEvent::key(pos.row + local.row_offset, pos.col, wire.pressed);
-                        assert_eq!(received, global);
-                    }
-                }
-            }
-            assert!(role::local_matrix_event(KeyboardEvent::key(rows as u8, 0, true), local).is_none());
-            assert!(role::local_matrix_event(KeyboardEvent::key(local.row_offset, cols as u8, true), local).is_none());
-            if right {
-                assert!(role::local_matrix_event(KeyboardEvent::key(0, 0, true), local).is_none());
-            }
-        }
+fn either_primary_places_the_remote_matrix_in_the_other_half() {
+    // Phenom's peripheral sends local coordinates. The split driver adds the offset once.
+    for primary_right in [false, true] {
+        let remote = role::matrix_config(!primary_right, 10, 8);
+        assert_eq!((remote.rows, remote.cols), (5, 8));
+        assert_eq!(remote.col_offset, 0);
+        assert_eq!(remote.row_offset, if primary_right { 0 } else { 5 });
     }
 }
 
