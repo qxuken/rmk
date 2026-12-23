@@ -132,6 +132,7 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
         "pub const BLE_HOST_ADVERTISING: bool = {};",
         bc.ble_host_advertising
     ));
+    lines.push(format!("pub const BLE_PROFILE_NAMES: bool = {};", bc.ble_profile_names));
     lines.push(format!(
         "pub const SPLIT_PAIRING_TIMEOUT_SECONDS: u32 = {};",
         bc.split_pairing_timeout_seconds

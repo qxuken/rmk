@@ -26,8 +26,6 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use rmk_types::ble::BleState;
 use rmk_types::connection::ConnectionType;
 use rmk_types::led_indicator::LedIndicator;
-use trouble_host::prelude::appearance::human_interface_device::KEYBOARD;
-use trouble_host::prelude::service::{BATTERY, HUMAN_INTERFACE_DEVICE};
 use trouble_host::prelude::*;
 
 #[cfg(feature = "dongle")]
@@ -69,7 +67,6 @@ pub(crate) mod led;
 mod p256;
 pub mod passkey;
 pub(crate) mod profile;
-#[cfg(any(test, feature = "ble_profile_names"))]
 mod profile_name;
 pub(crate) mod rng;
 #[cfg(any(feature = "split", feature = "dongle"))]
@@ -495,6 +492,7 @@ where
             .build();
         run_ble_keyboard(
             &stack,
+            self.address,
             &self.device_config,
             &self.config,
             self.host_power_config,
@@ -552,6 +550,7 @@ impl<
         join3(
             run_ble_keyboard(
                 &stack,
+                self.address,
                 &self.device_config,
                 &self.config,
                 self.host_power_config,
@@ -577,6 +576,7 @@ async fn run_ble_keyboard<
         + ControllerCmdSync<LeReadPhy>,
 >(
     stack: &Stack<'_, C, DefaultPacketPool>,
+    address: [u8; 6],
     device_config: &DeviceConfig<'static>,
     config: &BleBatteryConfig,
     host_power_config: Option<BleHostPowerConfig>,
@@ -584,8 +584,13 @@ async fn run_ble_keyboard<
 ) -> ! {
     let product_name = device_config.product_name;
 
-    #[cfg(feature = "ble_profile_names")]
-    let profile_names: [_; BOND_SLOTS] = core::array::from_fn(|slot| {
+    // Keep the legacy feature for boards that already include it in their storage hash.
+    const NAME_SLOTS: usize = if cfg!(feature = "ble_profile_names") || crate::BLE_PROFILE_NAMES {
+        BOND_SLOTS
+    } else {
+        0
+    };
+    let profile_names: [_; NAME_SLOTS] = core::array::from_fn(|slot| {
         if slot < crate::NUM_BLE_PROFILE {
             profile_name::profile_name(product_name, slot as u8)
         } else {
@@ -624,16 +629,17 @@ async fn run_ble_keyboard<
             &heapless::String::try_from(device_config.manufacturer).expect("manufacturer is too long for BLE"),
         )
         .unwrap();
-    #[cfg(feature = "ble_profile_names")]
-    // GAP is the first service: service, Device Name declaration, value.
-    // Keep the standard GAP/GATT layout so bonded hosts retain their handles.
-    let gap_name = server
-        .server
-        .table()
-        .find_characteristic_by_value_handle::<heapless::String<{ rmk_types::ble::BLE_ADV_NAME_MAX_LEN }>>(3)
-        .unwrap();
-    #[cfg(feature = "ble_profile_names")]
-    assert_eq!(gap_name.uuid, characteristic::DEVICE_NAME.into());
+    let gap_name = (!profile_names.is_empty()).then(|| {
+        // GAP is the first service: service, Device Name declaration, value.
+        // Keep the standard GAP/GATT layout so bonded hosts retain their handles.
+        let name = server
+            .server
+            .table()
+            .find_characteristic_by_value_handle::<heapless::String<{ rmk_types::ble::BLE_ADV_NAME_MAX_LEN }>>(3)
+            .unwrap();
+        assert_eq!(name.uuid, characteristic::DEVICE_NAME.into());
+        name
+    });
     let server = &server;
 
     if crate::ble::passkey::passkey_entry_enabled() {
@@ -673,11 +679,11 @@ async fn run_ble_keyboard<
             // replace security state only after teardown has completed.
             profile_manager.update_stack_bonds();
             let profile = crate::state::current_profile();
-            #[cfg(feature = "ble_profile_names")]
-            let product_name = {
-                let name = &profile_names[profile as usize];
+            let product_name = if let (Some(gap_name), Some(name)) = (&gap_name, profile_names.get(profile as usize)) {
                 gap_name.set_ro(&server.server, name).unwrap();
                 name.as_str()
+            } else {
+                product_name
             };
             let active_bond_info = profile_manager.bond_info(profile);
             let active_peer = active_bond_info.as_ref().map(|info| info.info.identity.addr);
@@ -730,13 +736,23 @@ async fn run_ble_keyboard<
                     if let Err(e) = conn.raw().set_bondable(true) {
                         error!("Set bondable error: {:?}", e);
                     }
-                    return Ok(conn);
+                    return Ok((conn, None));
                 }
-                advertise_host(product_name, &mut peripheral, server, active_peer, resuming_from_sleep).await
+                let mut buf = [0; 31];
+                let set = adv::host_advertisement(address, profile, product_name, active_peer.is_some(), &mut buf)?;
+                let conn = advertise_host(&set, &mut peripheral, server, active_peer, resuming_from_sleep).await?;
+                Ok((conn, set.address))
             };
 
             match select(advertising, profile_manager.update_profile()).await {
-                Either::First(Ok(conn)) => {
+                Either::First(Ok((conn, _local_address))) => {
+                    // A connection from the previous advertising set can arrive after a switch.
+                    #[cfg(feature = "ext_adv")]
+                    if conn.raw().local_address() != _local_address {
+                        warn!("[ble] late connection belongs to another profile");
+                        disconnect_and_wait(&conn).await;
+                        continue;
+                    }
                     // Check the bond info after the connection is just created.
                     if !profile_manager.accepts_peer(profile, &conn.raw().peer_identity()) {
                         warn!("[ble] connected peer doesn't match the active profile, disconnecting");
@@ -1326,8 +1342,8 @@ async fn gatt_events_task<C: Controller + ControllerCmdAsync<LeSetPhy>>(
 /// A bonded profile only reconnects its bonded host, through a connection
 /// filtered undirected advertisement, and never opens a pairing window on its
 /// own. An unbonded profile opens the configured pairing window.
-async fn advertise_host<'a, 'b, C: Controller>(
-    name: &'a str,
+async fn advertise_host<'a, 'b, C: Controller + ExtAdvCmds>(
+    set: &AdvertisementSet<'_>,
     peripheral: &mut Peripheral<'a, C, DefaultPacketPool>,
     server: &'b Server<'_>,
     active_peer: Option<Address>,
@@ -1335,30 +1351,7 @@ async fn advertise_host<'a, 'b, C: Controller>(
 ) -> Result<GattConnection<'a, 'b, DefaultPacketPool>, BleHostError<C::Error>> {
     // Wait for 10ms to ensure the USB is checked
     embassy_time::Timer::after_millis(10).await;
-    let mut advertiser_data = [0; 31];
-    AdStructure::encode_slice(
-        &[
-            AdStructure::Flags(LE_GENERAL_DISCOVERABLE | BR_EDR_NOT_SUPPORTED),
-            AdStructure::CompleteServiceUuids16(&[BATTERY.to_le_bytes(), HUMAN_INTERFACE_DEVICE.to_le_bytes()]),
-            AdStructure::CompleteLocalName(name.as_bytes()),
-            AdStructure::Unknown {
-                ty: 0x19, // Appearance
-                data: &KEYBOARD.to_le_bytes(),
-            },
-        ],
-        &mut advertiser_data[..],
-    )?;
-
-    let fast_advertise_config = AdvertisementParameters {
-        // Keep discovery compatible with hosts that scan advertising on LE 1M.
-        // The established connection is still upgraded to LE 2M afterwards.
-        primary_phy: PhyKind::Le1M,
-        secondary_phy: PhyKind::Le1M,
-        tx_power: TxPower::Plus8dBm,
-        interval_min: Duration::from_millis(30),
-        interval_max: Duration::from_millis(30),
-        ..Default::default()
-    };
+    let fast_advertise_config = set.params;
     let slow_advertise_config = AdvertisementParameters {
         interval_min: Duration::from_millis(200),
         interval_max: Duration::from_millis(200),
@@ -1384,12 +1377,15 @@ async fn advertise_host<'a, 'b, C: Controller>(
         let high_duty_window_ms = bonded_windows.directed_high_duty_ms;
         if high_duty_window_ms > 0 {
             info!("[adv] directed high duty reconnect");
-            let advertiser = peripheral
-                .advertise(
-                    &fast_advertise_config,
-                    Advertisement::ConnectableNonscannableDirectedHighDuty { peer },
-                )
-                .await?;
+            let directed = AdvertisementSet {
+                params: AdvertisementParameters {
+                    filter_policy: AdvFilterPolicy::Unfiltered,
+                    ..fast_advertise_config
+                },
+                data: Advertisement::ConnectableNonscannableDirectedHighDuty { peer },
+                address: set.address,
+            };
+            let advertiser = adv::start_advertising(peripheral, directed).await?;
             match with_timeout(Duration::from_millis(high_duty_window_ms), advertiser.accept()).await {
                 Ok(Ok(conn)) => {
                     let conn = conn.with_attribute_server(server)?;
@@ -1425,20 +1421,8 @@ async fn advertise_host<'a, 'b, C: Controller>(
             if window_ms == 0 {
                 continue;
             }
-            let bonded_reconnect_config = AdvertisementParameters {
-                filter_policy: bonded_reconnect_filter_policy(),
-                ..params
-            };
             info!("[adv] {} filtered bonded-host reconnect", window);
-            let advertiser = peripheral
-                .advertise(
-                    &bonded_reconnect_config,
-                    Advertisement::ConnectableScannableUndirected {
-                        adv_data: &advertiser_data[..],
-                        scan_data: &[],
-                    },
-                )
-                .await?;
+            let advertiser = adv::start_advertising(peripheral, AdvertisementSet { params, ..*set }).await?;
             match with_timeout(Duration::from_millis(window_ms), advertiser.accept()).await {
                 Ok(conn_res) => {
                     let conn = conn_res?.with_attribute_server(server)?;
@@ -1472,15 +1456,7 @@ async fn advertise_host<'a, 'b, C: Controller>(
             continue;
         }
         info!("[adv] {} undirected advertising", window);
-        let advertiser = peripheral
-            .advertise(
-                &params,
-                Advertisement::ConnectableScannableUndirected {
-                    adv_data: &advertiser_data[..],
-                    scan_data: &[],
-                },
-            )
-            .await?;
+        let advertiser = adv::start_advertising(peripheral, AdvertisementSet { params, ..*set }).await?;
         if let Ok(conn_res) = with_timeout(Duration::from_secs(timeout_secs), advertiser.accept()).await {
             let conn = conn_res?.with_attribute_server(server)?;
             info!("[adv] connection established");

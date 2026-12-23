@@ -118,6 +118,45 @@ impl Adv<'_> {
     }
 }
 
+pub(super) fn host_advertisement<'a>(
+    base: [u8; 6],
+    profile: u8,
+    name: &str,
+    bonded: bool,
+    buf: &'a mut [u8; 31],
+) -> Result<AdvertisementSet<'a>, Error> {
+    let adv = Adv::Host { name };
+    Ok(AdvertisementSet {
+        // Only the host advertising set changes address. The split link keeps the stack address.
+        address: cfg!(feature = "ext_adv").then(|| BdAddr::new(super::profile::profile_address(base, profile))),
+        data: adv.build(buf)?,
+        params: AdvertisementParameters {
+            interval_min: Duration::from_millis(30),
+            interval_max: Duration::from_millis(30),
+            filter_policy: if bonded {
+                super::bonded_reconnect_filter_policy()
+            } else {
+                AdvFilterPolicy::Unfiltered
+            },
+            ..adv.params()
+        },
+    })
+}
+
+pub(super) async fn start_advertising<'a, C: Controller + ExtAdvCmds>(
+    peripheral: &mut Peripheral<'a, C, DefaultPacketPool>,
+    set: AdvertisementSet<'_>,
+) -> Result<Advertiser<'a, C, DefaultPacketPool>, BleHostError<C::Error>> {
+    #[cfg(feature = "ext_adv")]
+    {
+        let sets = [set];
+        let mut handles = AdvertisementSet::handles(&sets);
+        peripheral.advertise_ext(&sets, &mut handles).await
+    }
+    #[cfg(not(feature = "ext_adv"))]
+    peripheral.advertise(&set.params, set.data).await
+}
+
 /// Advertise with an optional local address override and accept a connection within `timeout`.
 pub(crate) async fn advertise<'a, 'b, C: Controller + ExtAdvCmds, const ATT: usize, const CONN: usize>(
     peripheral: &mut Peripheral<'a, C, DefaultPacketPool>,
@@ -127,21 +166,12 @@ pub(crate) async fn advertise<'a, 'b, C: Controller + ExtAdvCmds, const ATT: usi
     timeout: Duration,
 ) -> Result<GattConnection<'a, 'b, DefaultPacketPool>, BleHostError<C::Error>> {
     let mut buf = [0; 31];
-    #[cfg(feature = "ext_adv")]
-    let advertiser = {
-        let sets = [AdvertisementSet {
-            params: adv.params(),
-            data: adv.build(&mut buf)?,
-            address,
-        }];
-        let mut handles = AdvertisementSet::handles(&sets);
-        peripheral.advertise_ext(&sets, &mut handles).await?
+    let set = AdvertisementSet {
+        params: adv.params(),
+        data: adv.build(&mut buf)?,
+        address,
     };
-    #[cfg(not(feature = "ext_adv"))]
-    let advertiser = {
-        let _ = address;
-        peripheral.advertise(&adv.params(), adv.build(&mut buf)?).await?
-    };
+    let advertiser = start_advertising(peripheral, set).await?;
     let conn = with_timeout(timeout, advertiser.accept())
         .await
         .map_err(|_| Error::Timeout)??;
@@ -154,6 +184,29 @@ mod tests {
     use trouble_host::prelude::{Address, Advertisement, PhyKind};
 
     use super::Adv;
+
+    #[test]
+    fn host_advertisements_keep_the_slot_address_across_pairing_and_reconnects() {
+        use trouble_host::prelude::{AdvFilterPolicy, BdAddr};
+
+        let base = [1, 2, 3, 0xfe, 5, 0xc6];
+        for (slot, byte) in [(0, 0xfe), (1, 0xff), (2, 0), (3, 1), (4, 2), (0, 0xfe)] {
+            for bonded in [false, true] {
+                let mut buf = [0; 31];
+                let set = super::host_advertisement(base, slot, "Keyboard", bonded, &mut buf).unwrap();
+                let expected = cfg!(feature = "ext_adv").then_some(BdAddr::new([1, 2, 3, byte, 5, 0xc6]));
+                assert_eq!(set.address, expected, "slot {slot}, bonded {bonded}");
+                let policy = if bonded {
+                    AdvFilterPolicy::FilterConn
+                } else {
+                    AdvFilterPolicy::Unfiltered
+                };
+                assert_eq!(set.params.filter_policy, policy);
+                assert_eq!(set.params.primary_phy, PhyKind::Le1M);
+                assert_eq!(set.params.secondary_phy, PhyKind::Le1M);
+            }
+        }
+    }
 
     #[test]
     fn legacy_advertisements_use_1m_and_fit_the_payload_budget() {
@@ -184,8 +237,8 @@ mod tests {
 
     #[test]
     fn profile_names_are_present_in_host_discovery_packets() {
-        for product in ["K:04", "K:04 Mini", "K:04 Micro"] {
-            for profile in 0..5 {
+        for product in ["K:03", "K:04", "K:04 Mini", "K:04 Micro"] {
+            for profile in 0..crate::NUM_BLE_PROFILE as u8 {
                 let name = crate::ble::profile_name::profile_name(product, profile);
                 let mut buf = [0; 31];
                 let Advertisement::ConnectableScannableUndirected { adv_data, .. } =

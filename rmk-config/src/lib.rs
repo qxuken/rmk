@@ -803,6 +803,9 @@ pub struct BleConfig {
     /// Advertise to a BLE host (default true). A split central that reaches
     /// its host over USB only can leave the radio to its split links.
     pub host_advertising: Option<bool>,
+    /// Append the active host profile number to the Bluetooth name.
+    #[serde(default)]
+    pub profile_names: bool,
 }
 
 /// Default passkey entry timeout in seconds.

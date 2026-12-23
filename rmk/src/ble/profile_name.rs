@@ -22,9 +22,9 @@ mod tests {
     use super::profile_name;
 
     #[test]
-    fn every_k04_profile_has_a_distinct_name() {
-        for product in ["K:04", "K:04 Mini", "K:04 Micro"] {
-            for profile in 0..5 {
+    fn every_host_profile_has_a_distinct_name() {
+        for product in ["K:03", "K:04", "K:04 Mini", "K:04 Micro"] {
+            for profile in 0..crate::NUM_BLE_PROFILE as u8 {
                 assert_eq!(
                     profile_name(product, profile).as_str(),
                     std::format!("{product} BT{profile}")

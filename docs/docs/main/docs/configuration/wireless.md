@@ -21,6 +21,8 @@ passkey_entry = false
 passkey_entry_timeout = 120
 # Advertise to a BLE host, defaults to true. Setting it to false requires USB.
 host_advertising = true
+# Include the active profile number in the Bluetooth name.
+profile_names = false
 # nRF only: connection event length of the central, in microseconds. Unset keeps 7500.
 # central_event_length_us = 3000
 # nRF only: spacing of the central's connections, in microseconds. Unset keeps 7500.
@@ -32,6 +34,43 @@ host_advertising = true
 `[ble].host_advertising = false` stops the keyboard from advertising to a BLE host. Use it for a split central that reaches its host over USB only, such as a dongle: the radio time goes to the split links. Profile switching still works, but no host can connect over BLE.
 
 The build fails if `host_advertising = false` and USB is not enabled, because the keyboard would have no host link.
+
+### Bluetooth profile names
+
+Set `profile_names = true` under `[ble]` in `keyboard.toml` to show the active
+slot when pairing. For example, a keyboard named `K:03` appears as `K:03 BT0`
+on profile 0 and `K:03 BT2` on profile 2. The numbers match the profile keys.
+
+This setting updates the discovery name and the Bluetooth Device Name
+characteristic. The USB name stays unchanged. A paired computer may still display a cached name.
+
+The setting defaults to `false`. Boards built with the `ble_profile_names`
+Cargo feature always include the slot. For existing keyboards, use the TOML
+setting and keep the Cargo features unchanged to preserve storage compatibility.
+
+### Separate Bluetooth addresses
+
+On supported controllers, enable the RMK Cargo feature `ext_adv` to give each
+host profile a stable Bluetooth address. Profile 0 keeps the keyboard's original
+address. Other profiles use their own addresses for pairing and reconnection.
+The split link and USB keep their original identities.
+
+This works independently of `profile_names`. With both options enabled, a PC
+paired to `K:03 BT0` can distinguish it from `K:03 BT1` during discovery.
+Without `ext_adv`, all slots share an address even if their names differ.
+
+Changing only `ext_adv` on an existing BLE build preserves the stored keymap
+and pairing records. This includes keyboards upgraded from firmware that
+already used `ext_adv`. Other changes, such as switching from Vial to Rynk
+or changing the storage format, can erase those records. Back up your layout
+and keep a rollback image before flashing.
+
+When migrating from a shared address, leave profile 0 paired. If a computer
+on another profile connects only until you switch away, forget the old keyboard
+on that computer and clear just that profile on the keyboard. An occupied
+profile accepts reconnects but won't save a replacement pairing. Pair again
+while the profile is empty, then switch away and back to check that the
+computer reconnects automatically.
 
 ### Central link scheduling (nRF)
 

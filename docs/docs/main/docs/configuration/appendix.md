@@ -347,6 +347,8 @@ unlock_keys = [[0, 0], [1, 1]]
 # Ble configuration
 # To use the default configuration, ignore this section completely
 [ble]
+# Include the active profile number in the Bluetooth name.
+profile_names = false
 # Whether the ble is enabled
 enabled = true
 # BLE tx power; higher means better signal but more power consumption. nRF52 only, ignored on other chips

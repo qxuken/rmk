@@ -63,6 +63,7 @@ pub struct BuildConstants {
     pub ble_central_event_length_us: Option<u32>,
     pub ble_central_acl_event_spacing_us: Option<u32>,
     pub ble_host_advertising: bool,
+    pub ble_profile_names: bool,
     pub split_central_sleep_timeout_seconds: u32,
     pub auto_mouse_layer_max_num: usize,
     /// Rynk RX/TX buffer size (bytes).
@@ -337,6 +338,7 @@ impl crate::KeyboardTomlConfig {
             ble_central_event_length_us: self.ble.as_ref().and_then(|ble| ble.central_event_length_us),
             ble_central_acl_event_spacing_us: self.ble.as_ref().and_then(|ble| ble.central_acl_event_spacing_us),
             ble_host_advertising: self.ble.as_ref().and_then(|ble| ble.host_advertising).unwrap_or(true),
+            ble_profile_names: self.ble.as_ref().is_some_and(|ble| ble.profile_names),
             split_central_sleep_timeout_seconds: rmk.split_central_sleep_timeout_seconds,
             auto_mouse_layer_max_num,
             rynk_buffer_size: rmk.rynk_buffer_size,
@@ -500,6 +502,15 @@ mod tests {
         let constants = set.build_constants(&[]).unwrap();
         assert_eq!(constants.ble_central_event_length_us, Some(3000));
         assert_eq!(constants.ble_central_acl_event_spacing_us, Some(3750));
+    }
+
+    #[test]
+    fn ble_profile_names_are_opt_in() {
+        let unset: KeyboardTomlConfig = toml::from_str("[ble]\nenabled = true\n").unwrap();
+        assert!(!unset.build_constants(&["_ble"]).unwrap().ble_profile_names);
+
+        let on: KeyboardTomlConfig = toml::from_str("[ble]\nenabled = true\nprofile_names = true\n").unwrap();
+        assert!(on.build_constants(&["_ble"]).unwrap().ble_profile_names);
     }
 
     #[test]
