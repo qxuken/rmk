@@ -10,8 +10,6 @@ mod default_layer_names;
 mod encoder_device_settings;
 #[path = "../../common/layer_names.rs"]
 mod layer_names;
-#[cfg(feature = "profile_layers")]
-mod profile_layers;
 
 const DEFAULT_LAYER_NAMES: [&str; 16] = default_layer_names::STANDARD_NO_MOUSE;
 const ENCODER_COUNT: usize = 6;
@@ -24,12 +22,6 @@ use rmk::macros::rmk_central;
 
 #[rmk_central]
 mod keyboard_central {
-    #[cfg(feature = "profile_layers")]
-    #[register_processor]
-    fn profile_layers() -> crate::profile_layers::ProfileLayers<'_> {
-        crate::profile_layers::ProfileLayers(&keymap)
-    }
-
     #[register_processor]
     fn encoder_settings_sync() -> crate::encoder_device_settings::EncoderSettingsSync {
         crate::encoder_device_settings::EncoderSettingsSync::new()

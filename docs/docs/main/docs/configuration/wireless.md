@@ -27,6 +27,35 @@ host_advertising = true
 # central_acl_event_spacing_us = 3750
 ```
 
+### Layers by Bluetooth profile
+
+Set `profile_layers` in `keyboard.toml` to select an overlay when a Bluetooth profile
+becomes the active output. Omit the setting to leave layer selection entirely manual.
+This setting takes effect when you rebuild the firmware.
+
+```toml
+[ble]
+enabled = true
+profile_layers = [3, 0, 2]
+
+[rmk]
+ble_profiles_num = 3
+```
+
+In this example, profile 0 activates layer 3, profile 1 uses the base layout, and
+profile 2 activates layer 2. Use one entry per profile, starting at profile 0.
+Each entry must be less than the number of keymap layers. Use `0` for no overlay.
+Multiple profiles can share a layer.
+
+Only the listed nonzero layers are managed. Switching to USB clears them. Switching
+to another Bluetooth profile applies its mapping. Sleep and reconnecting to the same
+profile preserve manual layer changes. The keyboard follows the active profile
+without detecting the host operating system.
+
+Reserve these overlay layers in your keymap. Leave shared keys transparent and keep
+momentary function layers separate. For example, a five-profile keyboard can use
+`profile_layers = [1, 2, 3, 4, 5]` with function layers 6 and 7.
+
 ### Host advertising
 
 `[ble].host_advertising = false` stops the keyboard from advertising to a BLE host. Use it for a split central that reaches its host over USB only, such as a dongle: the radio time goes to the split links. Profile switching still works, but no host can connect over BLE.

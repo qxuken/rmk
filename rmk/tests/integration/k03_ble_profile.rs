@@ -1,11 +1,7 @@
-#[path = "../../../keyboards/k03/src/profile_layers.rs"]
-mod profile_layers;
-
 use embassy_futures::select::select;
-use profile_layers::ProfileLayers;
-use rmk::core_traits::Runnable;
 use rmk::event::{ConnectionStatus, ConnectionStatusChangeEvent, ConnectionType, publish_event};
 use rmk::k;
+use rmk::processor::builtin::profile_layers;
 use rmk::test_support::test_block_on;
 use rmk::types::action::{Action, KeyAction};
 use rmk::types::ble::BleState;
@@ -28,7 +24,7 @@ fn layout() -> [[[KeyAction; 6]; 10]; 8] {
     layers[1][4][3] = k!(LCtrl);
     layers[6][0][4] = k!(F1);
     layers[7][7][0] = k!(Left);
-    for slot in 0..5 {
+    for slot in 0..NUM_BLE_PROFILE.min(5) {
         layers[6][1][4 - slot] = KeyAction::Single(Action::User(slot as u8));
     }
     layers
@@ -47,17 +43,31 @@ fn route(keyboard: &mut SimKeyboard, status: ConnectionStatus) -> &mut SimKeyboa
         .delay(1)
 }
 
+fn overlays() -> [u8; NUM_BLE_PROFILE] {
+    core::array::from_fn(|slot| (slot + 1) as u8)
+}
+
 async fn run(keyboard: &mut SimKeyboard) {
-    select(ProfileLayers(keyboard.keymap).run(), keyboard.run()).await;
+    select(profile_layers::run(keyboard.keymap, &overlays()), keyboard.run()).await;
+}
+
+#[test]
+fn unassigned_profile_does_not_activate_a_layer() {
+    test_block_on(async {
+        let keyboard = SimKeyboard::builder(layout()).build().await;
+        rmk::test_support::seed_connection_status(connected(NUM_BLE_PROFILE as u8));
+        assert!(embassy_futures::poll_once(profile_layers::run(keyboard.keymap, &overlays())).is_pending());
+        assert_eq!(keyboard.keymap.active_layer(), 0);
+    });
 }
 
 #[test]
 fn startup_reads_an_already_connected_profile_without_waiting_for_an_event() {
     test_block_on(async {
         let keyboard = SimKeyboard::builder(layout()).build().await;
-        rmk::test_support::seed_connection_status(connected(3));
-        assert!(embassy_futures::poll_once(ProfileLayers(keyboard.keymap).run()).is_pending());
-        assert_eq!(keyboard.keymap.active_layer(), 4);
+        rmk::test_support::seed_connection_status(connected(1));
+        assert!(embassy_futures::poll_once(profile_layers::run(keyboard.keymap, &overlays())).is_pending());
+        assert_eq!(keyboard.keymap.active_layer(), 2);
     });
 }
 
@@ -113,15 +123,15 @@ fn first_connection_to_slot_zero_sends_command_beside_space() {
 fn restored_windows_slot_and_all_profile_keys_use_their_own_overlay() {
     test_block_on(async {
         let mut keys = layout();
-        // Distinguish the four otherwise transparent Windows overlays.
+        // Give each overlay a distinct key so the test can tell which one is active.
         for (n, key) in [k!(A), k!(B), k!(C), k!(D), k!(E)].into_iter().enumerate() {
             keys[n + 1][2][4] = key;
         }
         let mut keyboard = SimKeyboard::builder(keys).build().await;
         keyboard.with_ergohaven_user_keys();
-        route(&mut keyboard, connected(4))
+        route(&mut keyboard, connected(1))
             .tap(2, 4, 10)
-            .expect_keys([HidKeyCode::E])
+            .expect_keys([HidKeyCode::B])
             .expect_keys([]);
         for (slot, key) in [
             HidKeyCode::A,
@@ -131,13 +141,10 @@ fn restored_windows_slot_and_all_profile_keys_use_their_own_overlay() {
             HidKeyCode::E,
         ]
         .into_iter()
+        .take(NUM_BLE_PROFILE)
         .enumerate()
         {
-            keyboard.press(4, 4);
-            // The generic CI config exposes three slots. The K:03 build exposes five.
-            if slot < NUM_BLE_PROFILE {
-                keyboard.tap(1, 4 - slot as u8, 20);
-            }
+            keyboard.press(4, 4).tap(1, 4 - slot as u8, 20);
             route(&mut keyboard, connected(slot as u8))
                 .tap(0, 4, 10)
                 .expect_keys([HidKeyCode::F1])
@@ -215,21 +222,22 @@ fn wired_output_uses_windows_and_ignores_background_bluetooth() {
 }
 
 #[test]
-fn restoring_the_old_layout_disables_automatic_switching() {
+fn custom_mapping_selects_an_overlay_or_the_base_without_special_key_bindings() {
     test_block_on(async {
-        let mut keys = layout();
-        keys[0][9][5] = KeyAction::Single(Action::DefaultLayer(1));
-        keys[0][4][2] = k!(LGui);
-        keys[1][4][2] = k!(LCtrl);
+        let mut keys = [[[KeyAction::Transparent; 6]; 10]; 8];
+        keys[0][0][0] = k!(A);
+        keys[3][0][0] = k!(B);
+        let mut mapping = [0; NUM_BLE_PROFILE];
+        mapping[0] = 3;
         let mut keyboard = SimKeyboard::builder(keys).build().await;
         route(&mut keyboard, connected(0))
-            .tap(4, 2, 10)
-            .expect_keys_with_mods(8, [])
-            .expect_keys([])
-            .tap(9, 5, 10)
-            .tap(4, 2, 10)
-            .expect_keys_with_mods(1, [])
+            .tap(0, 0, 10)
+            .expect_keys([HidKeyCode::B])
             .expect_keys([]);
-        run(&mut keyboard).await;
+        route(&mut keyboard, connected(1))
+            .tap(0, 0, 10)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([]);
+        select(profile_layers::run(keyboard.keymap, &mapping), keyboard.run()).await;
     });
 }
